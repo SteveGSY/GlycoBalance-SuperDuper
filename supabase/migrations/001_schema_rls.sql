@@ -86,6 +86,9 @@ create table if not exists public.log_entries (
   insulin_units numeric(5,1) check (insulin_units is null or (insulin_units > 0 and insulin_units <= 60)),
   carbs_g numeric(6,1) check (carbs_g is null or (carbs_g >= 0 and carbs_g <= 500)),
   ketones_mmol numeric(3,1) check (ketones_mmol is null or (ketones_mmol >= 0 and ketones_mmol <= 10)),
+  glucose_mmol numeric(4,1) check (glucose_mmol is null or (glucose_mmol >= 1 and glucose_mmol <= 35)),
+  meal_label text,
+  insulin_kind text check (insulin_kind is null or insulin_kind in ('meal', 'correction', 'basal')),
   note text,
   active_until timestamptz,  -- seeded display window only; no dose maths
   entered_by uuid references public.profiles (id),
@@ -297,9 +300,15 @@ begin
       ('tea_ratio_g_per_unit', 2, 40),
       ('supper_ratio_g_per_unit', 2, 40),
       ('insulin_action_hours', 2, 8),
-      ('hypo_threshold_mmol', 3, 5)
+      ('hypo_threshold_mmol', 3, 5),
+      ('basal_units', 0, 80),
+      ('pen_increment_units', 0.5, 2)
     ) as t(key, lo, hi)
   loop
+    if spec.key in ('basal_units', 'pen_increment_units')
+       and p ->> spec.key is null then
+      continue;  -- optional in older settings versions
+    end if;
     if p ->> spec.key is null
        or (p ->> spec.key)::numeric < spec.lo
        or (p ->> spec.key)::numeric > spec.hi then

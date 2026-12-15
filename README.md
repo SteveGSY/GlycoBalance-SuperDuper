@@ -33,13 +33,25 @@ the project before showing a team).
 
 The Supabase project **GlycoBalance Super Duper Demo**
 (ref `lrpbxxzccmkvkcohfnav`, West Europe (London) `eu-west-2`, free tier)
-is set up and verified: both migrations applied (12 tables, row-level
+is set up and verified: migrations applied (12 tables, row-level
 security on all 12), public sign-up disabled, 11 fake accounts seeded
-(2 nurses, 1 admin, 8 patients; 384 fake readings), and 19/19 live checks
-passed — real sign-in, caseload isolation, anonymous read refused,
-sign-up refused, invite → wrong code refused → accept → revoke cuts
-access immediately, settings change → patient notification + audit →
-revert, and admin reset back to the seeded state. `js/config.js` already
+(2 nurses, 1 admin, 8 patients; 2,688 fake readings over 7 days and 129
+log entries with meal labels, carbs, glucose-at-dose, basal/correction
+kinds), and live checks passed — real sign-in, caseload isolation,
+anonymous read refused, sign-up refused, invite → wrong code refused →
+accept → revoke cuts access immediately, settings change → patient
+notification + audit → revert, and admin reset back to the seeded state.
+
+Nurse patient detail (added 15 Dec 2026) shows: insulin settings (meal
+ratios per breakfast/lunch/tea/supper, correction factor, target and
+target range, hypo threshold and treatment plan, rapid/basal insulin
+names, basal dose and time, pen increments, insulin action time, sensor),
+glucose detail (latest + trend, 24-hour and 7-day average, time
+in/below/above range, variability, hypo episodes), carbs & insulin
+summaries (24-hour and 3-day daily averages, bolus/basal split, typical
+meals, corrections, hypo treatments, ketone checks, last/active dose),
+and a readable recent log. Caseload cards show ratios/target/correction
+at a glance. All display-only: no dose calculation anywhere. `js/config.js` already
 points at the project with its publishable key. Demo passwords are in
 `.demo-accounts.json` in this folder (git-ignored, mode 600) — hand them
 to Stephen, then delete the file. Free projects pause after about a week
@@ -54,6 +66,8 @@ the fallback. The steps below are kept for rebuilding from scratch.
    key, and the *service_role* key (keep that one secret).
 2. **Run the SQL migrations** in the Supabase SQL editor, in order:
    - `supabase/migrations/001_schema_rls.sql` (tables, row-level security, RPCs)
+   - `supabase/migrations/003_nurse_detail.sql` (log detail columns; idempotent,
+     also needed before reseeding an existing demo with the richer data)
    - `supabase/migrations/002_demo_seed.sql` (fake-data seed + admin reset)
 3. **Disable public sign-up**: Supabase dashboard → **Authentication →
    Providers → Email** → turn **off** "Allow new users to sign up".
@@ -126,6 +140,7 @@ node --test "tests/*.test.mjs"
 ```
 
 Covers attention sorting, settings diff/validation, time-in-range,
+glucose/carbs summary logic,
 preview-mode caseload isolation, settings-change notification + revert,
 invite/accept/revoke, admin-only reset, and SQL/secret sanity checks.
 

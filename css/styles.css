@@ -87,3 +87,20 @@ th,td{text-align:left;padding:.55rem .4rem;border-bottom:1px solid var(--border)
 svg.chart{width:100%;height:auto;display:block}
 details{margin-top:.6rem} summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;align-items:center}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+.kv{display:grid;gap:0}
+.kv-row{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+  padding:.5rem .1rem;border-bottom:1px solid var(--border)}
+.kv-row strong{text-align:right;overflow-wrap:anywhere}
+.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.table-scroll table{min-width:340px}
+th,td{overflow-wrap:anywhere}
+.log-list{display:grid;gap:0}
+.log-row{padding:.65rem .1rem;border-bottom:1px solid var(--border);display:grid;gap:.25rem}
+.log-facts{display:flex;gap:.4rem 1rem;flex-wrap:wrap}
+.patient-card .muted{overflow-wrap:anywhere}
+@media(max-width:719px){
+  .grid.three{grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+  .stat{font-size:1.35rem}
+  .card{padding:.95rem}
+  .pill{white-space:normal;text-align:center}
+}

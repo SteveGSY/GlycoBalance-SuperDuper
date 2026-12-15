@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   settingsDiff, validateSettings, timeInRange, activeInsulinUnits,
-  attentionFor, sortCaseload, glucoseStatus,
+  attentionFor, sortCaseload, glucoseStatus, glucoseSummary, carbsDoseSummary,
+  hypoEpisodes, glucoseTrend, mealLabelOf,
 } from "../js/logic.js";
 import { PreviewApi } from "../js/preview.js";
 
@@ -122,4 +123,70 @@ test("preview: only admin can reset, reset restores seeded state", async () => {
   await api.resetDemo();
   const names = (await api.listCaseload()).map((b) => b.patient.display_name);
   assert.equal(names.length, 7);
+});
+
+test("glucoseSummary: range split, average, hypo episodes, trend", () => {
+  const now = Date.now();
+  const mk = (mmol, hAgo) => ({ mmol, recorded_at: new Date(now - hAgo * 36e5).toISOString() });
+  const readings = [mk(3.2, 5), mk(3.5, 4.5), mk(6, 4), mk(12, 2), mk(8, 1), mk(9.5, 0)];
+  const g = glucoseSummary(readings, { hypo_threshold_mmol: 3.9 });
+  assert.equal(g.latest.mmol, 9.5);
+  assert.equal(g.last24h.count, 6);
+  assert.equal(g.last24h.belowRange, 33);
+  assert.equal(g.last24h.inRange, 50);
+  assert.equal(g.hypo24h.length, 1);
+  assert.equal(g.hypo24h[0].lowest, 3.2);
+  assert.equal(hypoEpisodes([mk(3.2, 2), mk(6, 1), mk(3.4, 0)]).length, 2);
+  assert.equal(glucoseTrend(readings).label, "Rising fast");
+  assert.equal(glucoseTrend([mk(7, 0)]).label, "No trend yet");
+});
+
+test("carbsDoseSummary: meal averages, basal split, corrections", () => {
+  const now = Date.now();
+  const mk = (over, hAgo) => ({ kind: "dose", insulin_units: null, carbs_g: null,
+    ketones_mmol: null, created_at: new Date(now - hAgo * 36e5).toISOString(), ...over });
+  const logs = [
+    mk({ meal_label: "Breakfast", insulin_kind: "meal", carbs_g: 40, insulin_units: 4 }, 2),
+    mk({ meal_label: "Breakfast", insulin_kind: "meal", carbs_g: 50, insulin_units: 5 }, 26),
+    mk({ meal_label: "Tea", insulin_kind: "meal", carbs_g: 60, insulin_units: 6 }, 5),
+    mk({ meal_label: "Basal", insulin_kind: "basal", insulin_units: 18 }, 4),
+    mk({ meal_label: "Correction", insulin_kind: "correction", insulin_units: 2 }, 1),
+    mk({ kind: "carbs", meal_label: "Hypo treatment", carbs_g: 15 }, 3),
+    mk({ kind: "ketones", meal_label: "Ketone check", ketones_mmol: 1.8 }, 1),
+  ];
+  const c = carbsDoseSummary(logs, new Date(now));
+  assert.equal(c.last24h.carbsG, 115);
+  assert.equal(c.last24h.bolusUnits, 12);
+  assert.equal(c.last24h.basalUnits, 18);
+  assert.equal(c.last24h.totalUnits, 30);
+  assert.equal(c.last24h.correctionCount, 1);
+  assert.equal(c.last24h.hypoTreatments, 1);
+  assert.equal(c.last24h.worstKetones, 1.8);
+  const breakfast = c.meals.find((m) => m.meal === "Breakfast");
+  assert.equal(breakfast.avgCarbsG, 45);
+  assert.equal(breakfast.avgUnits, 4.5);
+  assert.equal(mealLabelOf({ note: "Lunch dose (demo)" }), "Lunch");
+});
+
+test("preview: enriched nurse detail data (7d readings, meals, basal)", async () => {
+  const api = new PreviewApi();
+  await api.signIn("nurse1@demo.glycobalance.example", "demo");
+  const alex = await api.getPatient("patient-alex");
+  assert.equal(alex.readings.length, 336);
+  assert.ok(alex.logs.filter((l) => l.meal_label === "Breakfast").length === 3);
+  assert.ok(alex.logs.some((l) => l.insulin_kind === "basal" && l.insulin_units === 18));
+  assert.equal(alex.settingsCurrent.settings.rapid_insulin_name, "NovoRapid (demo)");
+  assert.equal(alex.settingsCurrent.settings.basal_units, 18);
+  const g = glucoseSummary(alex.readings, alex.settingsCurrent.settings);
+  assert.ok(g.last7d.count > 300 && g.last24h.inRange != null);
+  const c = carbsDoseSummary(alex.logs);
+  assert.ok(c.dailyAverage.carbsG > 100 && c.dailyAverage.totalUnits > 20);
+  // Settings edit preserves display-only fields when merged as the app does.
+  const next = { ...alex.settingsCurrent.settings, basal_units: 19 };
+  await api.changeSettings("patient-alex", next, "Basal up (test)");
+  const after = await api.getPatient("patient-alex");
+  assert.equal(after.settingsCurrent.settings.basal_units, 19);
+  assert.equal(after.settingsCurrent.settings.rapid_insulin_name, "NovoRapid (demo)");
+  assert.deepEqual(validateSettings({ ...base, basal_units: 999 }).length, 1);
+  assert.deepEqual(validateSettings(base), []);
 });

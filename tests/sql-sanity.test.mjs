@@ -6,6 +6,7 @@ const root = new URL("../", import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), "utf8");
 const schema = read("supabase/migrations/001_schema_rls.sql");
 const seed = read("supabase/migrations/002_demo_seed.sql");
+const nurseDetail = read("supabase/migrations/003_nurse_detail.sql");
 const config = read("js/config.js");
 
 const TABLES = ["profiles", "teams", "team_staff", "patients", "invites",
@@ -49,4 +50,14 @@ test("no secrets committed: config placeholders only, no service key in app code
       assert.doesNotMatch(body, /eyJ[A-Za-z0-9_-]{30,}/, f); // JWT-shaped secret
     }
   }
+});
+
+test("nurse detail: log columns + enriched seed, no dose calculation", () => {
+  for (const col of ["glucose_mmol", "meal_label", "insulin_kind"]) {
+    assert.match(schema, new RegExp(col));
+    assert.match(nurseDetail, new RegExp(`add column if not exists ${col}`));
+  }
+  assert.match(seed, /rapid_insulin_name/);
+  assert.match(seed, /basal_units/);
+  assert.match(seed, /generate_series\(0, 335\)/);
 });

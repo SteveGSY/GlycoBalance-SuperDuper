@@ -10,8 +10,55 @@ const settings = (over = {}) => ({
   target_mmol: 6.0, correction_mmol_per_unit: 2.5,
   breakfast_ratio_g_per_unit: 10, lunch_ratio_g_per_unit: 12,
   tea_ratio_g_per_unit: 11, supper_ratio_g_per_unit: 14,
-  insulin_action_hours: 4, hypo_threshold_mmol: 3.9, ...over,
+  insulin_action_hours: 4, hypo_threshold_mmol: 3.9,
+  diabetes_type: "Type 1 (demo)", target_range_low_mmol: 3.9,
+  target_range_high_mmol: 10, rapid_insulin_name: "NovoRapid (demo)",
+  basal_insulin_name: "Levemir (demo)", basal_units: 18, basal_time: "22:00",
+  pen_increment_units: 1,
+  hypo_treatment: "15 g fast-acting carbs, recheck after 15 minutes (demo plan)",
+  sensor_name: "Demo CGM sensor", ...over,
 });
+
+// Per-story settings + typical meals, mirroring supabase seed 002.
+// Units/carbs are pre-written demo values, never calculated.
+const STORY_DETAIL = {
+  stable: { meals: [[45, 4.5], [55, 4.5], [60, 5.5], [20, 1.5]] },
+  "hypo-today": { meals: [[50, 5.5], [45, 4.5], [55, 5.5], [15, 1]],
+    settings: { target_mmol: 6.5, correction_mmol_per_unit: 3, breakfast_ratio_g_per_unit: 9,
+      lunch_ratio_g_per_unit: 10, tea_ratio_g_per_unit: 10, supper_ratio_g_per_unit: 12,
+      insulin_action_hours: 4.5, hypo_threshold_mmol: 4,
+      rapid_insulin_name: "Fiasp (demo)", basal_insulin_name: "Tresiba (demo)",
+      basal_units: 14, basal_time: "08:00", pen_increment_units: 0.5 } },
+  "running-high": { meals: [[40, 5], [50, 5.5], [60, 6.5], [20, 2]],
+    settings: { correction_mmol_per_unit: 2, breakfast_ratio_g_per_unit: 8,
+      lunch_ratio_g_per_unit: 9, tea_ratio_g_per_unit: 9, supper_ratio_g_per_unit: 11,
+      rapid_insulin_name: "Humalog (demo)", basal_insulin_name: "Lantus (demo)",
+      basal_units: 24 } },
+  "ketone-prompt": { meals: [[45, 4.5], [50, 5], [55, 4.5], [20, 1.5]],
+    settings: { correction_mmol_per_unit: 2.2, lunch_ratio_g_per_unit: 10,
+      tea_ratio_g_per_unit: 12, basal_insulin_name: "Toujeo (demo)",
+      basal_units: 20, basal_time: "21:00" } },
+  "stale-sync": { meals: [[40, 3.5], [55, 4.5], [60, 5], [15, 1]],
+    settings: { correction_mmol_per_unit: 2.8, breakfast_ratio_g_per_unit: 11,
+      tea_ratio_g_per_unit: 12, supper_ratio_g_per_unit: 15,
+      rapid_insulin_name: "Apidra (demo)", basal_insulin_name: "Lantus (demo)",
+      basal_units: 16 } },
+  "child-parent": { meals: [[35, 2.5], [45, 3], [50, 3], [15, 1]],
+    settings: { target_mmol: 6.5, correction_mmol_per_unit: 4,
+      breakfast_ratio_g_per_unit: 15, lunch_ratio_g_per_unit: 16,
+      tea_ratio_g_per_unit: 16, supper_ratio_g_per_unit: 18,
+      insulin_action_hours: 3.5, hypo_threshold_mmol: 4,
+      basal_units: 7, basal_time: "19:30", pen_increment_units: 0.5 } },
+  recovering: { meals: [[45, 4.5], [50, 4.5], [55, 5], [20, 1.5]],
+    settings: { correction_mmol_per_unit: 2.6, lunch_ratio_g_per_unit: 11,
+      supper_ratio_g_per_unit: 13, rapid_insulin_name: "Fiasp (demo)",
+      basal_insulin_name: "Tresiba (demo)", basal_units: 15,
+      basal_time: "08:00", pen_increment_units: 0.5 } },
+  "new-invite": { meals: [[50, 5], [55, 4.5], [60, 5], [20, 1.5]],
+    settings: { tea_ratio_g_per_unit: 12, basal_units: 17 } },
+};
+const MEAL_NAMES = ["Breakfast", "Lunch", "Tea", "Supper"];
+const MEAL_HOURS_AGO = [12, 7, 2, 20];
 
 const STORIES = [
   ["alex", "Alex Demo", "Adult (demo)", "stable", 7.2, 1.6, 6.8, 0.2, "nurse1"],
@@ -47,19 +94,45 @@ function seedState() {
     const pid = `patient-${key}`;
     patients.push({ id: pid, user_id: key, display_name: name, dob_band: band,
       story, last_sync_at: iso(now - syncH * H) });
-    for (let i = 0; i < 48; i++) {
-      const mmol = i === 47 ? latest
-        : Math.max(2.8, Math.min(19, Math.round((base + swing * Math.sin(i / 4.5) + ((i * 37) % 10 - 5) / 12) * 10) / 10));
+    for (let i = 0; i < 336; i++) {
+      const mmol = i === 335 ? latest
+        : Math.max(2.8, Math.min(19, Math.round((base + swing * Math.sin(i / 4.5)
+            + 0.6 * Math.sin(i / 48) + ((i * 37) % 10 - 5) / 12) * 10) / 10));
       readings.push({ id: `${pid}-r${i}`, patient_id: pid, mmol,
-        recorded_at: iso(now - syncH * H - (47 - i) * 30 * 6e4) });
+        recorded_at: iso(now - syncH * H - (335 - i) * 30 * 6e4) });
     }
-    versions.push({ id: `${pid}-v1`, patient_id: pid, settings: settings(),
+    versions.push({ id: `${pid}-v1`, patient_id: pid,
+      settings: settings(STORY_DETAIL[story]?.settings),
       changed_by: "admin", reason: "Demo seed settings", is_current: true,
       created_at: iso(now - 48 * H), supersedes: null });
     if (nurse) {
       access.push({ patient_id: pid, team_id: "team1", status: "active" });
       assignments.push({ id: `${pid}-a`, staff_id: nurse, patient_id: pid,
         team_id: "team1", removed_at: null });
+    }
+    const detail = STORY_DETAIL[story];
+    const mySettings = settings(detail?.settings);
+    for (let d = 0; d < 3; d++) {
+      MEAL_NAMES.forEach((meal, mi) => {
+        const [carbs, units] = detail.meals[mi];
+        const created = now - syncH * H - (d * 24 + MEAL_HOURS_AGO[mi]) * H;
+        const activeUntil = created + mySettings.insulin_action_hours * H;
+        logs.push({ id: `${pid}-meal-${d}-${mi}`, patient_id: pid, kind: "dose",
+          insulin_units: Math.max(0.5, units + (((d + mi) % 3) - 1) * 0.5),
+          carbs_g: carbs + (((d * 5 + mi * 3) % 3) - 1) * 5,
+          ketones_mmol: null,
+          glucose_mmol: Math.max(2.8, Math.min(19,
+            Math.round((base + (((d * 7 + mi * 11) % 9) - 4) / 2) * 10) / 10)),
+          meal_label: meal, insulin_kind: "meal", note: `${meal} (demo)`,
+          active_until: activeUntil > now ? iso(activeUntil) : null,
+          entered_by: key, created_at: iso(created) });
+      });
+      logs.push({ id: `${pid}-basal-${d}`, patient_id: pid, kind: "dose",
+        insulin_units: mySettings.basal_units, carbs_g: null, ketones_mmol: null,
+        glucose_mmol: null, meal_label: "Basal", insulin_kind: "basal",
+        note: `Long-acting basal at ${mySettings.basal_time} (demo)`,
+        active_until: null, entered_by: key,
+        created_at: iso(now - syncH * H - (d * 24 + 4) * H) });
     }
     audit.push({ id: `${pid}-audit-seed`, actor_id: "admin", patient_id: pid,
       action: "demo_seeded", detail: { demo: true }, created_at: iso(now - 48 * H) });
@@ -83,22 +156,23 @@ function seedState() {
     created_at: iso(now - 2 * H) });
 
   const logSeed = [
-    ["alex", "dose", 5, 50, null, "Lunch dose (demo)", 2, 2],
-    ["beth", "carbs", null, 15, null, "Hypo treatment (demo)", null, 0.3],
-    ["chris", "dose", 7, 55, null, "Tea dose (demo)", 2.5, 1.5],
-    ["dana", "ketones", null, null, 1.8, "Ketone check (demo)", null, 0.4],
-    ["dana", "dose", 4, null, null, "Correction per plan (demo)", 3, 0.4],
-    ["finn", "dose", 3, 45, null, "School lunch (demo)", 1.5, 2.5],
-    ["grace", "dose", 5.5, 55, null, "Tea dose (demo)", 1, 3],
-    ["erin", "dose", 6, 60, null, "Last synced dose (demo)", null, 30],
+    // key, kind, units, carbs, ketones, glucose, meal, insulinKind, note, activeH, agoH
+    ["beth", "carbs", null, 15, null, 3.4, "Hypo treatment", null, "Hypo treatment: 15 g fast carbs (demo)", null, 0.3],
+    ["beth", "carbs", null, 15, null, 3.6, "Hypo treatment", null, "Hypo treatment overnight (demo)", null, 26],
+    ["chris", "dose", 2, null, null, 12.8, "Correction", "correction", "Correction per plan (demo)", 1, 5],
+    ["chris", "ketones", null, null, 0.4, 12.8, "Ketone check", null, "Ketone check (demo)", null, 5],
+    ["dana", "ketones", null, null, 1.8, 15.2, "Ketone check", null, "Ketone check (demo)", null, 0.4],
+    ["dana", "dose", 4, null, null, 15.2, "Correction", "correction", "Correction per plan (demo)", 3, 0.4],
+    ["grace", "dose", 1.5, null, null, 11.9, "Correction", "correction", "Correction per plan (demo)", null, 28],
+    ["grace", "carbs", null, 15, null, 3.7, "Hypo treatment", null, "Hypo treatment (demo)", null, 52],
+    ["finn", "note", null, null, null, 8.9, "School lunch", null, "School lunch supervised by parent (demo)", null, 7],
   ];
-  logSeed.forEach(([key, kind, units, carbs, ketones, note, activeH, agoH], i) => {
-    const pid = `patient-${key}`;
-    const nurse = assignments.find((a) => a.patient_id === pid)?.staff_id || "admin";
-    logs.push({ id: `log-${i}`, patient_id: pid, kind, insulin_units: units,
-      carbs_g: carbs, ketones_mmol: ketones, note,
+  logSeed.forEach(([key, kind, units, carbs, ketones, glucose, meal, insulinKind, note, activeH, agoH], i) => {
+    logs.push({ id: `log-${i}`, patient_id: `patient-${key}`, kind,
+      insulin_units: units, carbs_g: carbs, ketones_mmol: ketones,
+      glucose_mmol: glucose, meal_label: meal, insulin_kind: insulinKind, note,
       active_until: activeH ? iso(now + activeH * H) : null,
-      entered_by: nurse, created_at: iso(now - agoH * H) });
+      entered_by: key, created_at: iso(now - agoH * H) });
   });
   return { profiles, teams, teamStaff, patients, readings, logs, versions,
     access, assignments, notifications, audit, invites };

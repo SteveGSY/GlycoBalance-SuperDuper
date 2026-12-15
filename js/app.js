@@ -4,7 +4,8 @@ import { PreviewApi } from "./preview.js";
 import { DEMO_ACCOUNTS } from "./demo-accounts.js";
 import {
   SETTING_FIELDS, settingsDiff, validateSettings, attentionFor, sortCaseload,
-  glucoseStatus, timeAgo, activeInsulinUnits, timeInRange,
+  glucoseStatus, timeAgo, activeInsulinUnits, glucoseSummary, carbsDoseSummary,
+  mealLabelOf,
 } from "./logic.js";
 
 const app = document.getElementById("app");
@@ -126,10 +127,16 @@ function patientCard(bundle) {
     <span class="row between">
       <span><span class="glucose">${a.latest ? num(a.latest.mmol) : "—"}</span>
         <span class="muted">mmol/L</span></span>
-      <span class="muted small">Time in range ${a.tir ?? "—"}% ·
+      <span class="muted small">Time in range (24h) ${a.tir ?? "—"}% ·
         Active insulin ${num(activeInsulinUnits(bundle.logs))} U (demo)</span>
     </span>
     <span class="reasons">${a.reasons.map((r) => `<span class="reason">${esc(r)}</span>`).join("")}</span>
+    ${bundle.settingsCurrent?.settings ? `<span class="muted small">Ratios 1u per
+      ${esc(bundle.settingsCurrent.settings.breakfast_ratio_g_per_unit)}g breakfast ·
+      ${esc(bundle.settingsCurrent.settings.lunch_ratio_g_per_unit)}g lunch ·
+      ${esc(bundle.settingsCurrent.settings.tea_ratio_g_per_unit)}g tea ·
+      target ${esc(bundle.settingsCurrent.settings.target_mmol)} mmol/L ·
+      correction 1u lowers by ${esc(bundle.settingsCurrent.settings.correction_mmol_per_unit)}</span>` : ""}
     <span class="muted small">Last updated ${esc(timeAgo(bundle.patient.last_sync_at))}
       · ${esc(fmtDate(bundle.patient.last_sync_at))}</span>
   </button>`;
@@ -233,23 +240,125 @@ function chartSvg(readings) {
   </svg>`;
 }
 
+function kvRows(rows) {
+  return `<div class="kv">${rows.filter(([, v]) => v != null && v !== "")
+    .map(([k, v]) => `<div class="kv-row"><span class="muted">${esc(k)}</span>
+      <strong>${esc(v)}</strong></div>`).join("")}</div>`;
+}
+
+function ratioText(g) { return g == null ? null : `1 unit per ${g} g carbs`; }
+
 function settingsTable(settings) {
   if (!settings) return `<p class="muted">No settings yet.</p>`;
-  return `<table>${SETTING_FIELDS.map((f) => `<tr>
-    <td>${esc(f.label)}</td><td><strong>${esc(settings[f.key])}</strong> ${esc(f.unit)}</td>
-  </tr>`).join("")}</table>`;
+  const s = settings;
+  return kvRows([
+    ["Diabetes type", s.diabetes_type],
+    ["Breakfast ratio", ratioText(s.breakfast_ratio_g_per_unit)],
+    ["Lunch ratio", ratioText(s.lunch_ratio_g_per_unit)],
+    ["Tea ratio", ratioText(s.tea_ratio_g_per_unit)],
+    ["Supper ratio", ratioText(s.supper_ratio_g_per_unit)],
+    ["Correction factor", s.correction_mmol_per_unit == null ? null
+      : `1 unit lowers glucose by ${s.correction_mmol_per_unit} mmol/L`],
+    ["Target glucose", s.target_mmol == null ? null : `${s.target_mmol} mmol/L`],
+    ["Target range", s.target_range_low_mmol == null ? null
+      : `${s.target_range_low_mmol}–${s.target_range_high_mmol} mmol/L`],
+    ["Hypo warning below", s.hypo_threshold_mmol == null ? null
+      : `${s.hypo_threshold_mmol} mmol/L`],
+    ["Hypo treatment plan", s.hypo_treatment],
+    ["Rapid-acting insulin", s.rapid_insulin_name],
+    ["Long-acting (basal) insulin", s.basal_insulin_name],
+    ["Basal dose", s.basal_units == null ? null
+      : `${s.basal_units} units${s.basal_time ? ` at ${s.basal_time}` : ""}`],
+    ["Pen dose steps", s.pen_increment_units == null ? null
+      : `${s.pen_increment_units} unit${Number(s.pen_increment_units) === 1 ? "" : "s"}`],
+    ["Insulin action time", s.insulin_action_hours == null ? null
+      : `${s.insulin_action_hours} hours`],
+    ["Sensor", s.sensor_name],
+  ]);
+}
+
+function glucoseDetailCard(b) {
+  const g = glucoseSummary(b.readings, b.settingsCurrent?.settings || {});
+  const row = (label, p) => p ? `<tr><td>${label}</td>
+    <td><strong>${p.average}</strong></td><td>${p.inRange}%</td>
+    <td>${p.belowRange}%</td><td>${p.aboveRange}%</td>
+    <td>${p.lowest}–${p.highest}</td></tr>` : "";
+  return `<section class="card"><h2>Glucose detail</h2>
+    <p class="muted small">Latest ${g.latest ? num(g.latest.mmol) : "—"} mmol/L,
+      ${esc(g.trend.arrow)} ${esc(g.trend.label.toLowerCase())}
+      ${g.trend.perHour != null ? `(${g.trend.perHour > 0 ? "+" : ""}${g.trend.perHour} mmol/L per hour)` : ""}
+      · last sync ${esc(timeAgo(b.patient.last_sync_at))}
+      (${esc(fmtDate(b.patient.last_sync_at))})</p>
+    <div class="table-scroll"><table>
+      <tr><th>Period</th><th>Average</th><th>In range</th><th>Below</th>
+        <th>Above</th><th>Lowest–highest</th></tr>
+      ${row("Last 24 hours", g.last24h)}${row("Last 7 days", g.last7d)}
+    </table></div>
+    <p class="muted small">Range ${g.low}–${g.high} mmol/L ·
+      variability (7 days) ${g.last7d?.variabilityCv ?? "—"}% ·
+      over 14 mmol/L ${g.last7d?.over14 ?? "—"}% of readings ·
+      ${g.last7d?.count ?? 0} readings in 7 days</p>
+    ${kvRows([
+      ["Hypo episodes (24 hours)", String(g.hypo24h.length)],
+      ["Hypo episodes (7 days)", String(g.hypo7d.length)],
+      ["Most recent hypo", g.lastHypo
+        ? `${fmtDate(g.lastHypo.started_at)}, lowest ${g.lastHypo.lowest} mmol/L` : "None in 7 days"],
+    ])}
+  </section>`;
+}
+
+function carbsDoseCard(b) {
+  const c = carbsDoseSummary(b.logs);
+  const d = c.dailyAverage, t = c.last24h;
+  return `<section class="card"><h2>Carbs &amp; insulin</h2>
+    <p class="muted small">From the demo log. Display only — nothing here
+      works out a dose.</p>
+    <div class="table-scroll"><table>
+      <tr><th></th><th>Last 24 hours</th><th>Daily average (3 days)</th></tr>
+      <tr><td>Carbs eaten</td><td><strong>${t.carbsG} g</strong></td><td>${d.carbsG} g</td></tr>
+      <tr><td>Meal + correction insulin</td><td><strong>${t.bolusUnits} U</strong></td><td>${d.bolusUnits} U</td></tr>
+      <tr><td>Long-acting (basal)</td><td><strong>${t.basalUnits} U</strong></td><td>${d.basalUnits} U</td></tr>
+      <tr><td>Total insulin</td><td><strong>${t.totalUnits} U</strong></td><td>${d.totalUnits} U</td></tr>
+      <tr><td>Doses</td><td><strong>${t.doseCount}</strong></td><td>${d.doseCount} a day</td></tr>
+      <tr><td>Correction doses</td><td><strong>${t.correctionCount}</strong></td>
+        <td>${d.correctionCount} in 3 days</td></tr>
+      <tr><td>Hypo treatments</td><td><strong>${t.hypoTreatments}</strong></td>
+        <td>${d.hypoTreatments} in 3 days</td></tr>
+    </table></div>
+    <h3>Typical meals (3-day average)</h3>
+    <div class="table-scroll"><table>
+      <tr><th>Meal</th><th>Average carbs</th><th>Average dose</th><th>Logged</th></tr>
+      ${c.meals.map((m) => `<tr><td>${esc(m.meal)}</td>
+        <td>${m.avgCarbsG == null ? "—" : `${m.avgCarbsG} g`}</td>
+        <td>${m.avgUnits == null ? "—" : `${m.avgUnits} U`}</td>
+        <td>${m.count}×</td></tr>`).join("")}
+    </table></div>
+    ${kvRows([
+      ["Last dose", c.lastDose
+        ? `${num(c.lastDose.insulin_units)} U · ${mealLabelOf(c.lastDose)} · ${fmtDate(c.lastDose.created_at)}` : null],
+      ["Active insulin (demo log)", `${c.activeUnits} U`],
+      ["Last basal", c.lastBasal
+        ? `${num(c.lastBasal.insulin_units)} U · ${fmtDate(c.lastBasal.created_at)}` : null],
+      ["Ketone checks (24 hours)", t.ketoneChecks
+        ? `${t.ketoneChecks}, highest ${num(t.worstKetones)} mmol/L` : "None"],
+    ])}
+  </section>`;
 }
 
 function logTable(logs) {
   if (!logs.length) return `<p class="muted">No log entries yet.</p>`;
-  return `<table><tr><th>When</th><th>What</th><th>Entered by</th></tr>
-  ${logs.slice(0, 20).map((l) => `<tr>
-    <td>${esc(fmtDate(l.created_at))}</td>
-    <td>${esc(l.note || l.kind)}
-      ${l.insulin_units ? `· ${num(l.insulin_units)} U` : ""}
-      ${l.carbs_g ? `· ${num(l.carbs_g, 0)} g carbs` : ""}
-      ${l.ketones_mmol != null ? `· ketones ${num(l.ketones_mmol)}` : ""}</td>
-    <td>${esc(l.actor_name || "Demo user")}</td></tr>`).join("")}</table>`;
+  return `<div class="log-list">${logs.slice(0, 30).map((l) => `
+    <div class="log-row">
+      <div class="row between"><strong>${esc(mealLabelOf(l))}</strong>
+        <span class="muted small">${esc(fmtDate(l.created_at))}</span></div>
+      <div class="log-facts">
+        ${l.carbs_g ? `<span><strong>${num(l.carbs_g, 0)} g</strong> carbs</span>` : ""}
+        ${l.insulin_units ? `<span><strong>${num(l.insulin_units)} U</strong> insulin</span>` : ""}
+        ${l.glucose_mmol != null ? `<span>glucose <strong>${num(l.glucose_mmol)}</strong> mmol/L</span>` : ""}
+        ${l.ketones_mmol != null ? `<span>ketones <strong>${num(l.ketones_mmol)}</strong> mmol/L</span>` : ""}
+      </div>
+      <div class="muted small">${esc(l.note || l.kind)} · entered by ${esc(l.actor_name || "Demo user")}</div>
+    </div>`).join("")}</div>`;
 }
 
 function auditTable(audit) {
@@ -293,17 +402,20 @@ async function renderPatientDetail(patientId) {
     <div class="grid three">
       <div><div class="stat">${a.latest ? num(a.latest.mmol) : "—"}</div>
         <span class="pill ${st.cls}">${esc(st.label)}</span>
-        <p class="muted small">Latest glucose, mmol/L</p></div>
+        <p class="muted small">Latest glucose, mmol/L ·
+          ${esc(glucoseSummary(b.readings, b.settingsCurrent?.settings || {}).trend.arrow)}
+          ${esc(glucoseSummary(b.readings, b.settingsCurrent?.settings || {}).trend.label.toLowerCase())}</p></div>
       <div><div class="stat">${a.tir ?? "—"}%</div>
-        <p class="muted small">Time in range 3.9–10 (demo readings)</p></div>
+        <p class="muted small">Time in range 3.9–10, last 24 hours</p></div>
       <div><div class="stat">${num(activeInsulinUnits(b.logs))} U</div>
         <p class="muted small">Active insulin from seeded log (display only)</p></div>
     </div>
     <div class="reasons">${a.reasons.map((r) => `<span class="reason">${esc(r)}</span>`).join("")}</div>
     ${chartSvg(b.readings)}
   </section>
+  ${glucoseDetailCard(b)}
   <div class="grid two">
-    <section class="card"><h2>Settings</h2>
+    <section class="card"><h2>Insulin settings</h2>
       ${settingsTable(b.settingsCurrent?.settings)}
       ${profile.role === "admin"
         ? `<p class="muted small">Team admin view: settings are changed by the
@@ -313,13 +425,14 @@ async function renderPatientDetail(patientId) {
       <p class="muted small">Changes apply immediately, need a reason, notify
         the patient and are written to the audit trail.</p>`}
     </section>
-    <section class="card"><h2>Who has access</h2>
-      ${b.access.length ? b.access.map((x) => `<p><strong>${esc(x.team.name)}</strong><br>
-        <span class="muted small">${x.staff.map((s) => esc(s.display_name)).join(", ") || "No named nurse yet"}</span></p>`).join("")
-        : `<p class="muted">No team has access.</p>`}
-      <h3>Log</h3>${logTable(b.logs)}
-    </section>
+    ${carbsDoseCard(b)}
   </div>
+  <section class="card"><h2>Recent log</h2>${logTable(b.logs)}</section>
+  <section class="card"><h2>Who has access</h2>
+    ${b.access.length ? b.access.map((x) => `<p><strong>${esc(x.team.name)}</strong><br>
+      <span class="muted small">${x.staff.map((s) => esc(s.display_name)).join(", ") || "No named nurse yet"}</span></p>`).join("")
+      : `<p class="muted">No team has access.</p>`}
+  </section>
   <section class="card"><h2>Settings history</h2>${historyList(b, profile.role !== "admin")}</section>
   <section class="card"><h2>Audit trail</h2>${auditTable(b.audit)}</section>`;
 }
@@ -337,8 +450,10 @@ async function renderSettingsEdit(patientId) {
       ${SETTING_FIELDS.map((f) => `
         <label for="s-${f.key}">${esc(f.label)} (${esc(f.unit)})</label>
         <input id="s-${f.key}" name="${f.key}" type="number" inputmode="decimal"
-          step="${f.step}" min="${f.min}" max="${f.max}" required
+          step="${f.step}" min="${f.min}" max="${f.max}" ${f.optional ? "" : "required"}
           value="${esc(current[f.key] ?? "")}">`).join("")}
+      <p class="muted small">Insulin names, basal time, hypo treatment plan and
+        sensor are shown on the patient page and stay as they are in this demo.</p>
       <h3>What will change</h3>
       <div id="diff-box"><p class="muted">No changes yet.</p></div>
       <label for="reason">Reason for this change (required)</label>
@@ -352,8 +467,9 @@ async function renderSettingsEdit(patientId) {
     </form>
   </section>`;
   const form = document.getElementById("settings-form");
-  const readSettings = () => Object.fromEntries(
-    SETTING_FIELDS.map((f) => [f.key, Number(form.elements[f.key].value)]));
+  const readSettings = () => ({ ...current, ...Object.fromEntries(
+    SETTING_FIELDS.map((f) => [f.key, form.elements[f.key].value === ""
+      ? current[f.key] : Number(form.elements[f.key].value)])) });
   const updateDiff = () => {
     const diffs = settingsDiff(current, readSettings());
     document.getElementById("diff-box").innerHTML = diffs.length
@@ -400,12 +516,14 @@ async function renderPatientHome() {
         <span class="pill ${st.cls}">${esc(st.label)}</span>
         <p class="muted small">Latest glucose, mmol/L</p></div>
       <div><div class="stat">${a.tir ?? "—"}%</div>
-        <p class="muted small">Time in range (demo)</p></div>
+        <p class="muted small">Time in range, last 24 hours</p></div>
       <div><div class="stat">${num(activeInsulinUnits(b.logs))} U</div>
         <p class="muted small">Active insulin from your log (demo)</p></div>
     </div>
     ${chartSvg(b.readings)}
   </section>
+  ${glucoseDetailCard(b)}
+  ${carbsDoseCard(b)}
 
   <section class="card">
     <h2>Notifications ${unseen.length ? `(${unseen.length} new)` : ""}</h2>
@@ -470,7 +588,7 @@ async function renderPatientHome() {
     </section>
   </div>
 
-  <section class="card"><h2>Your settings</h2>
+  <section class="card"><h2>Your insulin settings</h2>
     ${settingsTable(b.settingsCurrent?.settings)}
     <p><button class="secondary" data-action="edit-settings" data-id="${esc(b.patient.id)}">
       Change my settings</button></p>
